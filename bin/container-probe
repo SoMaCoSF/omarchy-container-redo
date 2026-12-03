@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+# Ghost Catalog: SOM-DOC-11056 | somacomarchy.container-redo | SoMaCoSF
+"""The container's probe: one JSON object carrying everything
+the panel renders — the container's own identity and update
+standing (read back from the check verb's persisted result),
+the admissible surfaces with their resolved content paths,
+the fleet rows graded against the index the probe refreshes
+on run (fleetIndex carries the provenance: fetched, or stale
+with the source named — cache or the shipped snapshot),
+the installed-but-not-admitted plugins with their reasons,
+the open instances and which is displayed, the settings, the
+record log's recent acts and refusals, the widget strip's
+resolved readings (the fleet widgets from this tree's
+widgets.json and each surface's declared widgets, SOM-DOC-11054
+§11) and its file-form widget rows (§11 W10 — paths resolved
+against the declaring trees, existence stated), and — when the
+conversation surface is installed — its probe's server and
+thread, merged in for the docked conversation box (the box
+reuses the conversation surface's own state, never a second
+copy). The QML never invents state: a field this probe could
+not read stays null and the surface says so.
+
+Usage: container-probe
+"""
+
+import json
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import containerlib as lib
+import updatelib
+import widgetdedupe
+
+
+def conversation_probe():
+    """The conversation surface's probe, run from its own
+    tree when installed. Returns its parsed object or None."""
+    root_dir = lib.plugins_dir()
+    path = os.path.join(root_dir, "somacomarchy.conversation",
+                        "bin", "conversation-probe")
+    if not os.path.isfile(path):
+        return None
+    try:
+        proc = subprocess.run([path], capture_output=True,
+                              text=True, timeout=30)
+        return json.loads(proc.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def main(argv):
+    admitted, others = lib.discover()
+    data = lib.load_instances()
+    records = lib.read_records()
+    fleet_rows = lib.fleet_view()
+    # The widget context (SOM-DOC-11054 §11): every widget
+    # source resolves against what this probe already gathers
+    # — the fleet rows, the instance store, the record log —
+    # plus the state dirs and plugin bins the resolvers read
+    # directly. No new channel is opened for the strip.
+    widget_ctx = {
+        "fleetRows": fleet_rows,
+        "fleetIndexOk": bool(lib.fleet_index()),
+        "instancesData": data,
+        "records": records,
+        "recordsOk": os.path.isfile(lib.records_path()),
+    }
+    fleet_widgets, fleet_widget_problems = lib.resolve_widgets(
+        lib.own_widgets(), widget_ctx)
+    fleet_files, fleet_file_problems = lib.file_widget_rows(
+        lib.widget_report(lib.own_widgets())[0],
+        lib.plugin_dir(), lib.PLUGIN_ID)
+    fleet_widget_problems += fleet_file_problems
+    # The strip dedupe (v0.5.1): a reading a file widget
+    # carries renders on the file's face only — the declared
+    # chip is marked replacedBy, never shown twice.
+    fleet_widget_problems += widgetdedupe.apply_dedupe(
+        fleet_widgets, fleet_files)
+    update_check = updatelib.read_json_file(
+        os.path.join(lib.state_dir(), "update-check.json"))
+    surfaces = []
+    for reg in admitted:
+        section = reg["container"]
+        key_rows, key_problems = lib.keymap_report(
+            section.get("keys"))
+        widget_rows, widget_problems = lib.resolve_widgets(
+            section.get("widgets"), widget_ctx)
+        file_rows, file_problems = lib.file_widget_rows(
+            lib.widget_report(section.get("widgets"))[0],
+            reg["_root"], reg["_panelId"])
+        widget_problems += file_problems
+        widget_problems += widgetdedupe.apply_dedupe(
+            widget_rows, file_rows)
+        surfaces.append({
+            "surface": reg["surface"],
+            "displayName": reg.get("displayName"),
+            "panelId": reg["_panelId"],
+            "root": reg["_root"],
+            "contentPath": reg["_contentPath"],
+            "capabilities": section.get("capabilities") or [],
+            "artifacts": section.get("artifacts") or [],
+            "keys": key_rows,
+            "keysProblems": key_problems,
+            "widgets": widget_rows,
+            "widgetFiles": file_rows,
+            "widgetsProblems": widget_problems,
+            "threadKey": reg.get("threadKey"),
+        })
+    refusals = [r for r in records
+                if r.get("act") == "admission-refused"][-5:]
+    conv = conversation_probe()
+    out = {
+        "plugin": {"id": lib.PLUGIN_ID,
+                   "version": updatelib.manifest_of(
+                       lib.plugin_dir()).get("version"),
+                   "repo": lib.REPO_URL},
+        "updateCheck": update_check,
+        "surfaces": surfaces,
+        "notAdmitted": others,
+        "fleet": fleet_rows,
+        "fleetIndex": lib.fleet_index_status(),
+        "widgets": {"fleet": fleet_widgets,
+                    "fleetFiles": fleet_files,
+                    "problems": fleet_widget_problems,
+                    "note": "the header strip's readings "
+                            "(SOM-DOC-11054 §11): the fleet "
+                            "widgets from this tree's "
+                            "widgets.json, plus each surface's "
+                            "own declared widgets on its entry "
+                            "above; every reading carries its "
+                            "grade on its face. File-form "
+                            "widgets (§11 W10) ride as path "
+                            "rows — fleetFiles here, widgetFiles "
+                            "on each surface entry — for the "
+                            "panel to load and host. A reading "
+                            "a file widget carries is marked "
+                            "replacedBy and renders on the "
+                            "file's face only (the v0.5.1 "
+                            "dedupe: one reading, one face)"},
+        "instances": data["instances"],
+        "displayed": data["displayed"],
+        "settings": lib.load_settings(),
+        "records": {"count": len(records),
+                    "recent": records[-10:],
+                    "refusals": refusals},
+        "mem": {"present": lib.mem_add_path() is not None},
+        "conversation": ({"server": conv.get("server"),
+                          "thread": conv.get("thread") or [],
+                          "settings": conv.get("settings"),
+                          "root": os.path.join(
+                              lib.plugins_dir(),
+                              "somacomarchy.conversation")}
+                         if conv else None),
+        "keys": {"global": lib.global_keys(),
+                 "note": "the global map is the container's own "
+                         "declaration (keys.json in this tree — "
+                         "the shipped copy of the SOM-DOC-11058 "
+                         "global map); each surface's panel map "
+                         "rides its registration's container.keys, "
+                         "read through containerlib.keymap_report: "
+                         "rows carry the full KB2 shape and any "
+                         "declaration problems are stated per "
+                         "surface in keysProblems, never fatal"},
+    }
+    print(json.dumps(out))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

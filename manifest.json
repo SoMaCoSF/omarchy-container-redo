@@ -1,0 +1,45 @@
+{
+ "author": "SoMaCoSF",
+ "barWidget": {
+  "aliases": [
+   "container",
+   "panels"
+  ],
+  "allowMultiple": false,
+  "category": "System",
+  "defaultSection": "right",
+  "defaults": {
+   "refreshIntervalSec": 15
+  },
+  "description": "Container Redo state: how many panel instances are admitted and open. Click summons the Container Redo, the candidate front door.",
+  "displayName": "Container Redo",
+  "schema": [
+   {
+    "defaultValue": 15,
+    "key": "refreshIntervalSec",
+    "label": "Refresh interval (seconds)",
+    "max": 300,
+    "min": 5,
+    "step": 5,
+    "type": "integer"
+   }
+  ]
+ },
+ "description": "The container, redone (SOM-DOC-11066): the candidate replacement for somacomarchy.container, built to the LCARS-HEX frame the founder approved from renders. Board-first: the widget board is the home, a hosted surface is one destination. The frame's Close block is anchored to the window's top-right corner in no layout, the DataBand is the only flexible element in the top bar (readings clip inside its own channel; data yields, controls never do), and every overlay (the switcher layer, the context menus) is an in-layout panel confined to the body region. Admission, the widget and capability forms, the update contract and the keybinding maps are the container's own, unchanged (SOM-DOC-11054, 11016, 11058): this panel consumes the same machinery through the same verbs, under its own identity and state dir, so it coexists with the shipped container until it earns the swap on the founder's box. The panel UI loads through a stable loader: build/current.json names a versioned UI directory, so an update lands on a fresh QML path and the running shell never serves a stale build.",
+ "entryPoints": {
+  "barWidget": "BarWidget.qml",
+  "panel": "Panel.qml",
+  "service": "Service.qml"
+ },
+ "id": "somacomarchy.container-redo",
+ "keepLoaded": true,
+ "kinds": [
+  "service",
+  "bar-widget",
+  "panel"
+ ],
+ "license": "MIT",
+ "name": "Container Redo",
+ "schemaVersion": 1,
+ "version": "0.1.0"
+}

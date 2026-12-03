@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+# Ghost Catalog: SOM-DOC-11056 | somacomarchy.container-redo | SoMaCoSF
+"""The container's fleet verb (God's View, v0.2.0): the merged
+fleet view, and the select-to-act behind the switcher's greyed
+rows.
+
+  container-fleet                 the fleet view (JSON)
+  container-fleet act <panelId>   act on one row (the
+    switcher's greyed rows since v0.2.0; every row of the
+    Fleet seat's board since v0.3.1 — each row's offered act
+    is derived in containerlib.fleet_action):
+    - not-installed: run its install (`omarchy plugin add
+      <repo> --enable`, the shell's route), terminal-mediated
+      like the fleet's other install-class acts, receipted
+      under the container's log. The selection IS the founder's
+      tap; nothing here runs on its own.
+    - installed-unregistered: check the PUBLISHED repo's
+      registration (fetched now, at act time). If the published
+      repo carries a container section the installed copy
+      predates, run that plugin's own update verb (receipted).
+      If it carries none, the row states the panel cannot be
+      hosted yet and offers nothing.
+    - registered: admit the surface (the container-admit
+      verb, --via fleet; admission receipts as usual, plus a
+      fleet-admit receipt here).
+    - admitted: open the panel — display its first open
+      instance (the container-state verb; its switch record,
+      plus a fleet-open receipt here).
+    - host and package-route rows offer nothing, with the
+      reason named.
+  --dry-run on act prints the command instead of launching it.
+
+Prints exactly one JSON object; usage errors exit 2, a row
+with no act in its state exits 1, a stated no-offer outcome
+exits 0 with offered:false.
+"""
+
+import json
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import containerlib as lib
+
+
+def _receipt(act, summary, row, body=None):
+    merged = {"panelId": row["panelId"], "state": row["state"]}
+    merged.update(body or {})
+    lib.append_record(act, summary, surface=None, body=merged)
+
+
+def _run_sibling(verb, args):
+    """Run one of the container's own verbs and return its
+    parsed JSON object (None when it printed none). The admit
+    and display acts stay single-sourced in their own verbs;
+    this verb is the board's one dispatch to them."""
+    path = os.path.join(os.path.dirname(
+        os.path.abspath(__file__)), verb)
+    try:
+        proc = subprocess.run([path] + args, capture_output=True,
+                              text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, "%s did not run: %s" % (verb, exc)
+    out = None
+    try:
+        out = json.loads(proc.stdout or "")
+    except ValueError:
+        out = None
+    if proc.returncode != 0:
+        reason = (out or {}).get("error") \
+            or "%s exited %d" % (verb, proc.returncode)
+        return None, reason
+    return out, None
+
+
+def act(panel_id, dry_run=False):
+    row = lib.fleet_row(panel_id)
+    if row is None:
+        print(json.dumps({"error": "no fleet row for %r"
+                                   % panel_id}))
+        return 1
+    state = row["state"]
+    if state == "not-installed":
+        if row.get("route") != "plugin" or not row.get("repo"):
+            print(json.dumps({
+                "panelId": panel_id, "offered": False,
+                "reason": "no plugin-add route is published "
+                          "for this entry"}))
+            return 0
+        command = "omarchy plugin add %s --enable" % row["repo"]
+        if dry_run:
+            print(json.dumps({"panelId": panel_id,
+                              "act": "install",
+                              "command": command, "ran": False}))
+            return 0
+        argv = lib.launch_fleet_command(command)
+        _receipt("fleet-install",
+                 "install launched for %s (%s) from the "
+                 "switcher" % (row["name"], panel_id),
+                 row, {"command": command})
+        print(json.dumps({"panelId": panel_id, "act": "install",
+                          "command": command, "ran": True,
+                          "runner": argv[0]}))
+        return 0
+    if state == "installed-unregistered":
+        if not row.get("repo"):
+            reason = ("no fleet repo is tracked for this panel "
+                      "— no published registration can be "
+                      "checked, and no update can be offered")
+            _receipt("fleet-act",
+                     "%s: %s" % (row["name"], reason), row)
+            print(json.dumps({"panelId": panel_id,
+                              "offered": False, "reason": reason}))
+            return 0
+        published = lib.published_registration(row["repo"])
+        if not (isinstance(published, dict)
+                and isinstance(published.get("container"), dict)):
+            reason = ("the published repo carries no container "
+                      "registration — this panel cannot be "
+                      "hosted yet")
+            _receipt("fleet-act",
+                     "%s: %s" % (row["name"], reason), row)
+            print(json.dumps({"panelId": panel_id,
+                              "offered": False,
+                              "state": "cannot-host",
+                              "reason": reason}))
+            return 0
+        verb = row.get("updateVerb")
+        root = os.path.join(lib.plugins_dir(), row.get("dir") or "")
+        if not verb:
+            reason = ("the published repo carries a container "
+                      "registration the installed copy predates, "
+                      "but the installed tree has no update verb "
+                      "to run")
+            _receipt("fleet-act",
+                     "%s: %s" % (row["name"], reason), row)
+            print(json.dumps({"panelId": panel_id,
+                              "offered": False, "reason": reason}))
+            return 0
+        command = os.path.join(root, "bin", verb)
+        if dry_run:
+            print(json.dumps({"panelId": panel_id,
+                              "act": "update", "command": command,
+                              "ran": False}))
+            return 0
+        argv = lib.launch_fleet_command(command)
+        _receipt("fleet-update",
+                 "update launched for %s (%s) from the "
+                 "switcher — its published repo carries the "
+                 "registration its installed copy predates"
+                 % (row["name"], panel_id),
+                 row, {"command": command})
+        print(json.dumps({"panelId": panel_id, "act": "update",
+                          "command": command, "ran": True,
+                          "runner": argv[0]}))
+        return 0
+    if state == "package-route":
+        reason = ("package route — %s arrives by its own "
+                  "installer, never a plugin add" % row["name"])
+        print(json.dumps({"panelId": panel_id, "offered": False,
+                          "reason": reason}))
+        return 0
+    if state == "host":
+        print(json.dumps({"panelId": panel_id, "offered": False,
+                          "reason": row.get("reason")
+                          or "this container — the host itself"}))
+        return 0
+    if state == "registered":
+        surface = row.get("surface")
+        if not surface:
+            print(json.dumps({
+                "error": "row %s is registered but names no "
+                         "surface to admit" % panel_id}))
+            return 1
+        if dry_run:
+            print(json.dumps({
+                "panelId": panel_id, "act": "admit",
+                "command": "container-admit admit --surface %s "
+                           "--via fleet" % surface,
+                "ran": False}))
+            return 0
+        out, reason = _run_sibling(
+            "container-admit",
+            ["admit", "--surface", surface, "--via", "fleet"])
+        if out is None:
+            print(json.dumps({"error": reason}))
+            return 1
+        _receipt("fleet-admit",
+                 "admitted %s (%s) from the fleet board"
+                 % (row["name"], panel_id),
+                 row, {"instanceId": out.get("instanceId"),
+                       "sessionUuid": out.get("sessionUuid")})
+        print(json.dumps({"panelId": panel_id, "act": "admit",
+                          "ran": True,
+                          "instanceId": out.get("instanceId"),
+                          "sessionUuid": out.get("sessionUuid")}))
+        return 0
+    if state == "admitted":
+        instances = row.get("instances") or []
+        if not instances:
+            print(json.dumps({
+                "error": "row %s is admitted but names no open "
+                         "instance to display" % panel_id}))
+            return 1
+        if dry_run:
+            print(json.dumps({
+                "panelId": panel_id, "act": "open",
+                "command": "container-state display %s"
+                           % instances[0],
+                "ran": False}))
+            return 0
+        out, reason = _run_sibling(
+            "container-state", ["display", instances[0]])
+        if out is None:
+            print(json.dumps({"error": reason}))
+            return 1
+        _receipt("fleet-open",
+                 "opened %s (%s) from the fleet board — its "
+                 "instance is displayed"
+                 % (row["name"], panel_id),
+                 row, {"instanceId": instances[0]})
+        print(json.dumps({"panelId": panel_id, "act": "open",
+                          "ran": True,
+                          "instanceId": instances[0]}))
+        return 0
+    print(json.dumps({"error": "row %s is %s — no fleet act in "
+                               "that state" % (panel_id, state)}))
+    return 1
+
+
+def main(argv):
+    args = argv[1:]
+    if not args:
+        print(json.dumps({"fleet": lib.fleet_view(),
+                          "fleetIndex": lib.fleet_index_status()}))
+        return 0
+    if args[0] == "act" and len(args) >= 2:
+        return act(args[1], dry_run="--dry-run" in args[2:])
+    print(json.dumps({"error": "usage: container-fleet "
+                               "[act <panelId> [--dry-run]]"}))
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

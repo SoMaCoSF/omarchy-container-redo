@@ -1,0 +1,24 @@
+module ui
+singleton LcarsHex 1.0 LcarsHex.qml
+BoardBody 1.0 BoardBody.qml
+HostedBody 1.0 HostedBody.qml
+FileCard 1.0 FileCard.qml
+HexCard 1.0 HexCard.qml
+SurfaceTile 1.0 SurfaceTile.qml
+RedoMenu 1.0 RedoMenu.qml
+SwitcherLayer 1.0 SwitcherLayer.qml
+KeysLayer 1.0 KeysLayer.qml
+SeatState 1.0 SeatState.qml
+SeatFleet 1.0 SeatFleet.qml
+SeatSettings 1.0 SeatSettings.qml
+SeatDocs 1.0 SeatDocs.qml
+DataBand 1.0 DataBand.qml
+SeatRail 1.0 SeatRail.qml
+RailCap 1.0 RailCap.qml
+WedgeButton 1.0 WedgeButton.qml
+HexTile 1.0 HexTile.qml
+HexMark 1.0 HexMark.qml
+SectionRail 1.0 SectionRail.qml
+Probe 1.0 Probe.qml
+WidgetFile 1.0 WidgetFile.qml
+RedoPanel 1.0 RedoPanel.qml

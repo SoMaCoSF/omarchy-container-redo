@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+# Ghost Catalog: SOM-DOC-11066 | somacomarchy.container-redo | SoMaCoSF
+"""Stage the panel UI into its versioned build directory.
+
+The redo's stable loader (Panel.qml) follows build/current.json
+to a versioned UI directory — build/ui-<version>/ — because
+the shell keeps compiled QML per file path for its whole run:
+an update that rewrites the same paths serves the old build
+from cache (the SOM-DOC-11067 capability-6 lesson, harvested
+from TechLuddite/Bugs). A new version is a new path, and a new
+path is a fresh compile.
+
+  container-stage-ui           copy ui/ -> build/ui-<manifest
+                               version>/ and flip
+                               build/current.json to it; one
+                               JSON object on stdout.
+  container-stage-ui --check   verify current.json names a
+                               staged directory whose files
+                               match ui/ byte for byte; one
+                               JSON object on stdout.
+
+The stage is idempotent: staging the same version twice
+leaves the same bytes. current.json is written last, by
+rename, so a reader never sees a half-staged pointer.
+"""
+
+import filecmp
+import json
+import os
+import shutil
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import containerlib as lib
+import updatelib
+
+
+def ui_version():
+    manifest = updatelib.manifest_of(lib.plugin_dir())
+    if not manifest or not manifest.get("version"):
+        return None
+    return str(manifest["version"])
+
+
+def stage():
+    version = ui_version()
+    if version is None:
+        return {"error": "the tree's manifest.json has no "
+                         "readable version — cannot stage"}
+    root = lib.plugin_dir()
+    src = os.path.join(root, "ui")
+    if not os.path.isdir(src):
+        return {"error": "no ui/ directory in this tree — "
+                         "nothing to stage"}
+    name = "ui-" + version
+    dst = os.path.join(root, "build", name)
+    os.makedirs(os.path.join(root, "build"), exist_ok=True)
+    if os.path.isdir(dst):
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst)
+    files = []
+    for base, _dirs, names in os.walk(dst):
+        for n in names:
+            files.append(os.path.relpath(os.path.join(base, n),
+                                         dst))
+    pointer = {"ui": name, "version": version}
+    tmp = os.path.join(root, "build", "current.json.tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(pointer, fh, indent=1)
+        fh.write("\n")
+    os.rename(tmp, os.path.join(root, "build", "current.json"))
+    return {"staged": name, "version": version,
+            "files": len(files), "pointer": pointer}
+
+
+def check():
+    root = lib.plugin_dir()
+    pointer_path = os.path.join(root, "build", "current.json")
+    try:
+        with open(pointer_path, encoding="utf-8") as fh:
+            pointer = json.load(fh)
+    except Exception as exc:
+        return {"ok": False, "reason": "current.json unreadable: "
+                                       "%s" % exc}
+    name = pointer.get("ui")
+    dst = os.path.join(root, "build", str(name))
+    src = os.path.join(root, "ui")
+    if not name or not os.path.isdir(dst):
+        return {"ok": False, "reason": "current.json names %r, "
+                                       "which is not a staged "
+                                       "directory" % name}
+    diffs = []
+    for base, _dirs, names in os.walk(src):
+        for n in names:
+            a = os.path.join(base, n)
+            b = os.path.join(dst, os.path.relpath(a, src))
+            if not os.path.isfile(b) or not filecmp.cmp(a, b,
+                                                        shallow=False):
+                diffs.append(os.path.relpath(a, src))
+    return {"ok": not diffs, "ui": name,
+            "version": pointer.get("version"),
+            "diffs": diffs}
+
+
+def main(argv):
+    if len(argv) > 1 and argv[1] == "--check":
+        out = check()
+        print(json.dumps(out))
+        return 0 if out.get("ok") else 1
+    out = stage()
+    print(json.dumps(out))
+    return 0 if "staged" in out else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
